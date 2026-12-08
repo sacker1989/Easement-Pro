@@ -39,7 +39,7 @@ export class AuditStoreError extends Error {
 
 export interface AuditStore {
   /** What backs this store. Named so a diagnostics surface can report it. */
-  readonly kind: 'memory' | 'file';
+  readonly kind: 'memory' | 'file' | 'postgres';
   /**
    * Whether a record written here survives process restart.
    *

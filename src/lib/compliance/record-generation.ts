@@ -36,6 +36,7 @@
 import { buildSendAuditRecord, type SendAuditRecord } from './audit-record';
 import { recordSend, AuditStoreError } from './audit-store';
 import { resolveAuditStore } from './audit-store-config';
+import { classifyAuditFailure, recordAuditFailure } from '@/lib/observability/outcome-log';
 import type { StateComplianceEntry } from '@/lib/gating/state-tier-config';
 import type { AttorneyReviewDecision } from './attorney-review';
 import type { RuleSetResolution } from '@/lib/analysis-layer/rule-set';
@@ -71,6 +72,22 @@ export async function recordGeneration(input: GenerationAudit): Promise<Generati
     await recordSend(config.store, record);
     return { ok: true, record, warning: config.warning };
   } catch (err) {
+    /*
+     * LOGGED AS A BUCKET, RETURNED AS A MESSAGE.
+     *
+     * The `reason` below is for whoever called this and is deliberately never
+     * rendered — all three artefact surfaces show AUDIT_BLOCKED_MESSAGE
+     * instead, because a homeowner has no use for a driver error and a driver
+     * error here can quote the connection string.
+     *
+     * That left the failure invisible to the operator too: the live site has
+     * shown the blocked sentence since it was deployed, and nothing recorded
+     * why. The classifier turns the error into one of six closed values so an
+     * operator can tell an undone step from a wrong value from a wrong
+     * password, without the message reaching a log aggregator.
+     */
+    recordAuditFailure(classifyAuditFailure(err), config.store.kind);
+
     return {
       ok: false,
       reason:

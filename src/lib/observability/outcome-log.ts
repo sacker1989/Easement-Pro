@@ -171,3 +171,93 @@ export async function observe<T>(
     throw err;
   }
 }
+
+/* ===========================================================================
+ * The audit store, which fails differently from an upstream call.
+ *
+ * WHY A SECOND EVENT RATHER THAN A SERVICE NAME. `UpstreamService` members are
+ * required to be passed to `observe()` somewhere, and this is not a call whose
+ * result a classifier inspects — it is a write that either happened or did
+ * not. Adding it to that union would mean declaring a service and wiring it to
+ * nothing, which that union's own comment names as the exact way the San Diego
+ * outage went unnoticed.
+ *
+ * WHY IT EXISTS AT ALL. `recordGeneration` catches a failed write, returns a
+ * reason, and every caller renders AUDIT_BLOCKED_MESSAGE instead. That is
+ * right for the homeowner — the fault is ours and the message says so — and it
+ * means an operator cannot tell these apart:
+ *
+ *   no database configured          → the undone step
+ *   configured, host unreachable    → wrong value, or the database is asleep
+ *   configured, credentials wrong   → a copy-paste that looks right
+ *   configured, schema missing      → a permissions problem on first use
+ *
+ * All four render one identical sentence and, before this, logged nothing at
+ * all. The live site has been showing that sentence since it was deployed.
+ *
+ * THE SAME CLOSED-UNION RULE APPLIES, for a sharper reason than upstream. A
+ * driver error here can quote the connection string, which contains a
+ * password. So the classifier READS the message and returns a union member;
+ * the message itself never reaches a record. There is no field it could go in.
+ * ========================================================================= */
+
+/** Why an audit write did not happen. Closed, like FailureReason. */
+export type AuditFailureReason =
+  | 'no-durable-store'
+  | 'auth-rejected'
+  | 'host-unreachable'
+  | 'schema-missing'
+  | 'write-rejected'
+  | 'unclassified';
+
+/** What backed the store. A fixed vocabulary, safe to record. */
+export type AuditStoreKind = 'memory' | 'file' | 'postgres';
+
+/**
+ * Buckets a driver error without quoting it.
+ *
+ * The patterns are matched against the message and then DISCARDED. Returning
+ * `err.message` from here would put a password in a log aggregator, which is
+ * the one mistake this module is shaped to prevent.
+ */
+export function classifyAuditFailure(err: unknown): AuditFailureReason {
+  if (err instanceof Error && err.name === 'AuditStoreError') return 'no-durable-store';
+
+  const message = err instanceof Error ? err.message : String(err);
+
+  if (/password authentication failed|authentication failed|role .* does not exist|permission denied/i.test(message)) {
+    return 'auth-rejected';
+  }
+  if (/getaddrinfo|ENOTFOUND|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|fetch failed|socket hang up/i.test(message)) {
+    return 'host-unreachable';
+  }
+  if (/relation .* does not exist|column .* does not exist|syntax error|undefined_table/i.test(message)) {
+    return 'schema-missing';
+  }
+  if (err instanceof Error && err.name !== 'Error') return 'write-rejected';
+  return 'unclassified';
+}
+
+/**
+ * Records that an artefact was withheld because its record could not be
+ * written.
+ *
+ * Never throws, for the same reason `recordOutcome` does not: a product that
+ * dies because it could not describe itself is worse than one that runs
+ * quietly.
+ */
+export function recordAuditFailure(reason: AuditFailureReason, storeKind: AuditStoreKind): void {
+  try {
+    sink.write(
+      JSON.stringify({
+        evt: 'audit-store',
+        ts: new Date().toISOString(),
+        result: 'failed',
+        reason,
+        storeKind,
+      }),
+    );
+  } catch {
+    // Deliberately empty. See above.
+  }
+}

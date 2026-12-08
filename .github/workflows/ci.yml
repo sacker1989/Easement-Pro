@@ -1,0 +1,59 @@
+# Typecheck, test and build on every push to master and every pull request.
+#
+# WHY THIS EXISTS. Vercel auto-deploys from master and there was no CI, so a
+# broken commit shipped itself. The suite was green only because somebody
+# remembered to run it. That is the whole gap this closes: nothing here is
+# clever, it just runs the three commands the repo already has before the
+# deploy can happen.
+#
+# IT DOES NOT GATE THE DEPLOY. Vercel builds from the push independently of
+# this workflow, so a red run reports the break rather than preventing it.
+# Making it a true gate needs branch protection on master, which is a GitHub
+# settings change rather than a file in the repo — noted in the build notes.
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+# A second push to the same branch makes the first run irrelevant.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          # 20 is the oldest LTS that Next 14 supports and the lowest risk
+          # choice for a repo with no engines field. The lockfile is v3, which
+          # npm 9+ reads, and Node 20 ships npm 10.
+          node-version: '20'
+          cache: npm
+
+      # ci rather than install: the lockfile is committed and a CI run that
+      # resolves different versions than the developer had is not a check.
+      - run: npm ci
+
+      - run: npm run typecheck
+
+      - run: npm test
+
+      # Last, because it is the slowest and the other two localise a failure
+      # better. Several guards in this repo assert on built output, and the
+      # build is also what Vercel will run.
+      # NO SITE_URL SET HERE, DELIBERATELY. The origin comes from SITE_URL (not
+      # NEXT_PUBLIC_SITE_URL — .env.example records that the prefix was removed
+      # because it inlines at build time and so changing it on a live project
+      # did nothing until a redeploy, silently). robots.txt and sitemap.xml are
+      # force-dynamic, so nothing is baked in at build time and the fallback to
+      # localhost is correct for a build check. Setting a canonical host here
+      # would only make CI differ from the deploy.
+      - run: npm run build

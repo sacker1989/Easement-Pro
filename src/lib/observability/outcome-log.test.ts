@@ -8,6 +8,8 @@ import {
   setOutcomeSink,
   type Outcome,
   type OutcomeSink,
+  classifyAuditFailure,
+  recordAuditFailure,
 } from './outcome-log';
 
 const ADDRESS = '1200 Getty Center Dr';
@@ -235,5 +237,139 @@ describe('a declared service is a watched service', () => {
         'Either instrument it or remove it from the union — a member nobody calls ' +
         'reads as coverage that does not exist.',
     ).toBe(true);
+  });
+});
+
+describe('the audit-store event', () => {
+  const PASSWORD = 'sup3rs3cr3t';
+  const CONN = `postgres://admin:${PASSWORD}@ep-x-1.us-east-2.aws.neon.tech/neondb`;
+
+  it('writes one JSON line tagged audit-store', () => {
+    const c = capture();
+    active = c;
+    recordAuditFailure('host-unreachable', 'postgres');
+
+    expect(c.lines).toHaveLength(1);
+    const parsed = JSON.parse(c.lines[0]!);
+    expect(parsed.evt).toBe('audit-store');
+    expect(parsed.result).toBe('failed');
+    expect(parsed.reason).toBe('host-unreachable');
+    expect(parsed.storeKind).toBe('postgres');
+    expect(typeof parsed.ts).toBe('string');
+  });
+
+  it('cannot carry the connection string, which contains a password', () => {
+    /*
+     * THE SHARPER VERSION OF THIS MODULE'S CENTRAL ASSERTION. Upstream errors
+     * leak an address; a Postgres driver error leaks a password. The
+     * classifier reads the message and returns a bucket, and the bucket is all
+     * that is written.
+     */
+    const c = capture();
+    active = c;
+
+    const err = Object.assign(new Error(`connect ECONNREFUSED for ${CONN}`), {
+      name: 'NeonDbError',
+    });
+    recordAuditFailure(classifyAuditFailure(err), 'postgres');
+
+    const all = c.lines.join('\n');
+    expect(all).not.toContain(PASSWORD);
+    expect(all).not.toContain(CONN);
+    expect(all).not.toContain('ECONNREFUSED');
+    expect(all).not.toContain('neon.tech');
+    // It still said something useful.
+    expect(JSON.parse(c.lines[0]!).reason).toBe('host-unreachable');
+  });
+
+  it('has no free-text field a credential could be put in', () => {
+    // Structural, like the Outcome assertion above.
+    const source = readFileSync(new URL('./outcome-log.ts', import.meta.url), 'utf8');
+    const block = source.slice(source.indexOf('export function recordAuditFailure'));
+    expect(block).not.toMatch(/\b(message|detail|error|note|url|conn\w*)\s*:/);
+  });
+
+  it('distinguishes the four states an operator confuses', () => {
+    /*
+     * The reason this event exists. All four render one identical sentence to
+     * the homeowner — AUDIT_BLOCKED_MESSAGE — so the log is the only place the
+     * difference can show up.
+     */
+    const auditStoreError = Object.assign(new Error('Refusing to record...'), {
+      name: 'AuditStoreError',
+    });
+    expect(classifyAuditFailure(auditStoreError)).toBe('no-durable-store');
+
+    // The real message observed from Neon against a wrong password.
+    expect(
+      classifyAuditFailure(
+        Object.assign(new Error("password authentication failed for user 'user'"), {
+          name: 'NeonDbError',
+        }),
+      ),
+    ).toBe('auth-rejected');
+
+    expect(
+      classifyAuditFailure(
+        Object.assign(new Error('getaddrinfo ENOTFOUND nope.neon.tech'), { name: 'NeonDbError' }),
+      ),
+    ).toBe('host-unreachable');
+
+    expect(
+      classifyAuditFailure(
+        Object.assign(new Error('relation "send_audit" does not exist'), { name: 'NeonDbError' }),
+      ),
+    ).toBe('schema-missing');
+  });
+
+  it('buckets a driver error it does not recognise, and a plain one separately', () => {
+    // A named driver error that matches no pattern is still a write that the
+    // database rejected; a bare Error is something else entirely.
+    expect(
+      classifyAuditFailure(Object.assign(new Error('deadlock detected'), { name: 'NeonDbError' })),
+    ).toBe('write-rejected');
+    expect(classifyAuditFailure(new Error('something odd'))).toBe('unclassified');
+    expect(classifyAuditFailure('a string, not an error')).toBe('unclassified');
+    expect(classifyAuditFailure(undefined)).toBe('unclassified');
+  });
+
+  it('never throws, because a log must not take down a letter', () => {
+    const previous = setOutcomeSink({
+      write() {
+        throw new Error('sink is broken');
+      },
+    });
+    try {
+      expect(() => recordAuditFailure('unclassified', 'file')).not.toThrow();
+    } finally {
+      setOutcomeSink(previous);
+    }
+  });
+
+  it('declares every reason it can produce', () => {
+    /*
+     * Same posture as the UpstreamService scan above: a union member that
+     * nothing can return reads as coverage that exists. Each of these is
+     * produced by a case in the classifier test above, except the ones a
+     * classifier cannot reach from a message alone.
+     */
+    const source = readFileSync(new URL('./outcome-log.ts', import.meta.url), 'utf8');
+    const declared = (
+      source
+        .slice(
+          source.indexOf('export type AuditFailureReason'),
+          source.indexOf('export type AuditStoreKind'),
+        )
+        .match(/\|\s*'([a-z-]+)'/g) ?? []
+    ).map((l) => l.replace(/[^a-z-]/g, ''));
+
+    expect(declared.sort()).toEqual([
+      'auth-rejected',
+      'host-unreachable',
+      'no-durable-store',
+      'schema-missing',
+      'unclassified',
+      'write-rejected',
+    ]);
   });
 });

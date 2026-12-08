@@ -135,11 +135,23 @@ function auditStoreCheck(
       'the Track 1 letter and the Track 2 clarification request — will load and then refuse to ' +
       'produce their document. THE ANALYSIS IS UNAFFECTED: /report depends on no audit module, ' +
       'because nothing there is sent to anyone. The free tier is deployable in this state.',
+    /*
+     * UPDATED 2026-12-07: the adapter this used to ask for now exists.
+     *
+     * The old text said to replace the adapter with a database-backed one.
+     * That was the work, it is done (audit-store-postgres.ts, wired through
+     * audit-store-neon.ts), and leaving the instruction up would send an
+     * operator to write a module that is already written. What remains is a
+     * dashboard step, so the fix now names the variable instead of the file.
+     */
     fix:
-      `Set ${AUDIT_PATH_ENV} to a path on a mounted volume before the letter surfaces are ` +
-      'relied on. On a serverless host a file path is not sufficient at all — replace the ' +
-      'adapter in src/lib/compliance/audit-store.ts with a database-backed one. The AuditStore ' +
-      'interface exists so that is a drop-in.',
+      'Provision a Postgres database and set POSTGRES_URL (Vercel Postgres injects it ' +
+      'automatically) or DATABASE_URL. The adapter is already in the repo and the schema applies ' +
+      'itself on first use, so no migration step is needed. On a serverless host do NOT use ' +
+      `${AUDIT_PATH_ENV} — the filesystem is ephemeral there and records are lost at the next ` +
+      'cold start, which is why this check does not treat a path as sufficient. A path on a ' +
+      'mounted volume is still correct on a VM or container. Changing the variable on Vercel ' +
+      'needs a redeploy.',
   };
 }
 

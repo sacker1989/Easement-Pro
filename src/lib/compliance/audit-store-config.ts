@@ -17,7 +17,9 @@
  */
 
 import { join } from 'node:path';
-import { createFileAuditStore, type AuditStore } from './audit-store';
+import { createFileAuditStore, createInMemoryAuditStore, type AuditStore } from './audit-store';
+import { createPostgresAuditStore, ensureSchemaOnFirstUse } from './audit-store-postgres';
+import { createNeonExecutor, resolveConnection } from './audit-store-neon';
 
 export const AUDIT_PATH_ENV = 'AUDIT_LOG_PATH';
 
@@ -42,6 +44,69 @@ export interface AuditStoreConfig {
 export function resolveAuditStore(
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): AuditStoreConfig {
+  /*
+   * A DATABASE WINS OVER A PATH, AND IS CHECKED FIRST.
+   *
+   * This is the branch that makes the artefact surfaces stop refusing. On a
+   * serverless host it is the only one that can: the header above explains
+   * that a file store is durable in the sense the guard cares about and still
+   * loses everything on Vercel, which is why an unconfigured production
+   * deployment is marked non-durable rather than trusted.
+   *
+   * BEFORE THE PATH, not after, so that a deployment carrying both — a
+   * leftover AUDIT_LOG_PATH and a new database — uses the database. The
+   * reverse order would let a stale variable quietly keep the old broken
+   * behaviour on the host where it is broken.
+   *
+   * NO CONNECTION IS OPENED HERE. `neon()` returns a query function and speaks
+   * HTTP per query, so constructing this is cheap and connectionless — which
+   * matters because `surfaceReadiness` calls this resolver on /report purely
+   * to ask whether the letter link should render.
+   */
+  const connection = resolveConnection(env);
+  if (connection !== null && connection.usable) {
+    return {
+      store: createPostgresAuditStore(
+        ensureSchemaOnFirstUse(createNeonExecutor(connection.connectionString)),
+      ),
+      configured: true,
+      // THE VARIABLE NAME, NEVER ITS VALUE. See ResolvedConnection.
+      path: `postgres, from ${connection.envVar}`,
+      warning: null,
+    };
+  }
+
+  if (connection !== null) {
+    /*
+     * A VARIABLE SET TO SOMETHING THAT IS NOT A CONNECTION STRING.
+     *
+     * Checked rather than trusted because the driver does not check: `neon()`
+     * was probed against "x" and "://" and built a client for both. Left
+     * unchecked, a typo produces a store claiming `durable: true`, which makes
+     * the report render the letter link, which sends a homeowner to a page
+     * that fails at submit — the exact failure the link gate was added to
+     * prevent, reintroduced through the back door.
+     *
+     * In-memory, so it is non-durable and the artefact surfaces refuse, which
+     * is the same safe state as an unconfigured production deployment. The
+     * analysis pages depend on no audit module and are untouched.
+     *
+     * THE VALUE IS NOT QUOTED IN THE WARNING. Whatever was pasted into that
+     * variable, it was pasted there as a credential.
+     */
+    return {
+      store: createInMemoryAuditStore(),
+      configured: false,
+      path: `postgres, from ${connection.envVar} — not a usable connection string`,
+      warning:
+        `${connection.envVar} is set but is not a Postgres connection URL, so there is no durable ` +
+        'audit store and the letter surfaces will refuse to produce a document. It should begin ' +
+        'postgres:// or postgresql:// and name a host — compare it with the value the database ' +
+        'dashboard shows. Note that this check cannot tell whether the credentials are right, ' +
+        'only whether the variable holds a URL. The analysis pages are unaffected.',
+    };
+  }
+
   const explicit = env[AUDIT_PATH_ENV]?.trim();
 
   if (explicit !== undefined && explicit !== '') {
