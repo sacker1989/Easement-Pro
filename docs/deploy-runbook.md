@@ -66,6 +66,33 @@ into `.next` and corrupts the dev server's chunks. Stop it first.
 
 ## 4. Post-deploy smoke test
 
+**One command, and it is scripted now:**
+
+```bash
+npm run smoke                      # safehomevalue.com
+npm run smoke -- http://localhost:3000   # a local production build
+```
+
+Exit code 0 when everything passed, 1 otherwise, so a deploy hook can gate on
+it. It checks the things the unit suite structurally cannot see, because they
+are about what the deployed host actually serves: homepage 200, `/readiness`
+404, a real-parcel report rendering all its sections with the advisory and
+noindex, no server paths or connection strings in served HTML, robots
+advertising the real host and disallowing the address-bearing routes, and which
+of three states the letter path is in.
+
+**The letter line is informational, not a failure.** `WITHHELD` is the correct
+answer until a durable audit store is configured, and the report hides the
+letter link in that state. It becomes `PRODUCED` once `POSTGRES_URL` is set and
+the project redeployed. Treating `WITHHELD` as a failure would make the script
+red on correct behaviour, and a smoke test that cries wolf gets ignored.
+
+Why it exists at all: on 2026-11-21 the letter tool was found built, tested,
+deployed and linked from nowhere. A green suite never reported it.
+
+<details>
+<summary>The manual equivalent, if node is unavailable</summary>
+
 ```bash
 curl -s -o /dev/null -w "%{http_code}\n" https://YOUR_HOST/
 curl -s -o /dev/null -w "%{http_code}\n" https://YOUR_HOST/readiness
@@ -74,6 +101,7 @@ curl -s -o /dev/null -w "%{http_code}\n" https://YOUR_HOST/readiness
 Expect `200` and **`404`** respectively. A `200` on `/readiness` means
 `ENABLE_OPERATOR_PAGES` is set and the deploy is publishing the compliance gap
 registry — unset it immediately.
+</details>
 
 Then load a report and confirm the sections are present:
 
