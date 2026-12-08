@@ -150,6 +150,44 @@ async function main() {
     );
   }
 
+  /*
+   * 3b. THE THREE PATHS THE NOV 12 REVIEW LEFT UNTESTED.
+   *
+   * Source assertions in untested-paths.test.ts prove the wiring exists. What
+   * they cannot prove is that the page renders without throwing, which for an
+   * async server component reaching four county services is the failure that
+   * actually happens. Each of these loads the real path and checks the thing
+   * that only appears on it.
+   */
+  const buyer = await get(`${reportUrl()}&audience=buyer`);
+  record('buyer-audience report 200', buyer.status === 200, `${buyer.ms}ms`);
+  if (buyer.status === 200) {
+    record(
+      'buyer report differs from the owner report',
+      buyer.body.includes('What to do before you commit') && buyer.body !== report.body,
+      'buyer-only heading present',
+    );
+  }
+
+  const contacted = await get(`${reportUrl()}&acquisitionPending=1`);
+  record('utility-contacted report 200', contacted.status === 200, `${contacted.ms}ms`);
+  if (contacted.status === 200 && report.status === 200) {
+    // The urgency note exists only on this path, so the two bodies must differ.
+    record(
+      'ticking "a utility has contacted me" changes the plan',
+      contacted.body !== report.body,
+      undefined,
+    );
+  }
+
+  if (report.status === 200) {
+    record(
+      'referral package rendered for a professional',
+      report.body.includes('Read the full referral package'),
+      undefined,
+    );
+  }
+
   // 4. Robots and sitemap advertise the real host, not localhost.
   const robots = await get('/robots.txt');
   record(

@@ -312,9 +312,41 @@ removes one `fill` fails the suite.
 
 ---
 
-## Not started
-- **Item 8 (rest)** — vitest coverage for the buyer-audience path, the "a
-  utility or agency has contacted me" path, and the referral-package expansion.
+### Item 8 (rest) — the three untested paths
+
+All three already had module tests: `audience-mode.test.ts` has eleven,
+`remedy-plan.test.ts` exercises `acquisitionPending`, `referral-package.test.ts`
+covers the package. **What nothing checked was the wiring** — whether the page
+reads the parameter, threads it to the thing that acts on it, and renders the
+result.
+
+That is the gap worth closing, because the failure it guards against happened
+twice in this codebase in one session: `/advocacy` was built, tested, deployed
+and linked from nowhere; `positionAssertingLetters` was declared, configured and
+read by nothing. Both times every module test passed and the feature did not
+exist for a user.
+
+`untested-paths.test.ts` — 14 source assertions. Mutation-tested: changing the
+`acquisitionPending` pass-through to a literal `false` fails the suite. Also,
+`tsc` caught an incomplete `RemedyPlanInputs` fixture that vitest accepted,
+which is the usual division of labour between the two.
+
+`scripts/smoke.mjs` now loads all three paths against a real deployment, which
+is the stronger half — source assertions prove the wiring exists but cannot
+prove an async server component reaching four county services renders without
+throwing. **17 passed, 0 failed** against production, including that the buyer
+report genuinely differs from the owner report and that ticking "a utility has
+contacted me" changes the plan.
+
+The handoff kept the live walkthrough as a human step; it is now `npm run
+smoke`.
+
+---
+
+## Nothing left that is not blocked
+
+Every item in the handoff that this session could act on is done. What remains
+is items 3 and 4 above, both waiting on you, plus:
 
 ## Also outstanding, from the checklist
 
