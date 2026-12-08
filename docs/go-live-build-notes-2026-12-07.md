@@ -283,10 +283,36 @@ choices for a block specified as exact. Send the file.
 
 ---
 
-## Not started
+### Item 7 — Lot diagram
 
-- **Item 7** — lot-diagram legibility. Needs a rendered matched-parcel report
-  looked at, which is the point of the item; a unit test cannot judge it.
+Rendered it and looked at it, which is what the item asked for. The "near-empty
+grey box" was literally true, and the cause was **a bug, not styling**: the only
+label was an SVG `<text>` with no `fill`, so it inherited SVG's default of BLACK
+— rgb(0,0,0) on a rgb(20,21,15) dark theme. Invisible. Confirmed by reading the
+computed style in the browser rather than by squinting. The band beside it
+showed up only because it used `fill="currentColor"`, which does follow the
+theme; the text never did.
+
+Rebuilt as a `LotDiagram` component: theme tokens for every fill and stroke,
+responsive instead of a fixed 220px square, a hatched and outlined band, a
+leader line to a label naming the easement's area and depth, lot dimensions on
+both axes, and the percentage stated beneath.
+
+**The band is NOT wider, and the brief asked for wider.** Its height *is* the
+proportion — 890 sq ft of 7,926 is 11.2% of the area and 11.2% of the box — so
+fattening it would overstate the encumbrance in a product whose whole posture is
+refusing to overstate. Legibility comes from the outline, hatch and label
+instead, and below ~6% the caption says outright that the hairline is the
+correct scale rather than a drawing fault. A test asserts no floor or clamp is
+applied to the height.
+
+Verified by eye in dark, light, and at 375px (335px wide, no horizontal
+overflow), plus a 180 sq ft case to exercise the thin-band path. A mutation that
+removes one `fill` fails the suite.
+
+---
+
+## Not started
 - **Item 8 (rest)** — vitest coverage for the buyer-audience path, the "a
   utility or agency has contacted me" path, and the referral-package expansion.
 

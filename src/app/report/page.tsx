@@ -1244,21 +1244,12 @@ export default async function ReportPage({ searchParams }: ReportPageProps) {
       {report && (
         <>
           <h2>Lot diagram</h2>
-          <svg viewBox="0 0 220 220" width="220" height="220" role="img" aria-label="Lot diagram with easement footprint">
-            <rect x="10" y="10" width="200" height="200" fill="none" stroke="currentColor" />
-            <rect
-              x="10"
-              y={10 + 200 * (1 - easementFraction)}
-              width="200"
-              height={200 * easementFraction}
-              fill="currentColor"
-              opacity="0.3"
-            />
-            <text x="15" y="25" fontSize="10">
-              Lot: {Math.round(effectiveLotArea).toLocaleString()} sq ft (~{Math.round(lotSideLength)}x
-              {Math.round(lotSideLength)})
-            </text>
-          </svg>
+          <LotDiagram
+            lotAreaSqFt={effectiveLotArea}
+            lotSideFt={lotSideLength}
+            easementAreaSqFt={report.economicImpact.lostBuildableAreaSqFt}
+            easementFraction={easementFraction}
+          />
 
           <h2>What you can and cannot do here</h2>
           <div className="panel">
@@ -2219,5 +2210,181 @@ export default async function ReportPage({ searchParams }: ReportPageProps) {
         </>
       )}
     </main>
+  );
+}
+
+/**
+ * The lot, with the easement footprint drawn to scale.
+ *
+ * WHAT WAS WRONG WITH IT, and the first one is a bug rather than a matter of
+ * taste. The only label in the old diagram was an SVG `<text>` with no `fill`,
+ * so it inherited the SVG default of BLACK — rendered on this product's dark
+ * theme that is rgb(0,0,0) on rgb(20,21,15), which is invisible. Confirmed by
+ * reading the computed style in the browser rather than by looking and
+ * guessing. The band beside it was visible only because it used
+ * `fill="currentColor"`, which does follow the theme; the text never did. So
+ * in dark mode the diagram was a grey box with an unlabelled strip at the
+ * bottom, which is exactly what the Nov 12 note called an empty grey box.
+ *
+ * Everything else was legibility: 220px square, no outline on the band, no
+ * label on the band, no dimensions, nothing naming which edge.
+ *
+ * THE BAND IS NOT WIDENED, AND THAT IS DELIBERATE. The brief asked for a wider
+ * band. The band's height IS the proportion — 890 sq ft of a 7,926 sq ft lot
+ * is 11.2% of the area and 11.2% of the box — so fattening it would overstate
+ * the encumbrance in a product whose whole posture is refusing to overstate.
+ * A reader who sees a thick band and then measures their deed has been
+ * misled by the picture. So the proportion is left exactly alone and the
+ * legibility comes from an outline, a hatch, a leader line and a label, which
+ * make a thin strip read as deliberately thin rather than as a rendering
+ * fault.
+ *
+ * A VERY THIN BAND IS NAMED IN WORDS. Below about 6% the strip is a few
+ * pixels whatever is done to it, so the caption says so outright instead of
+ * letting the reader wonder whether anything was drawn.
+ *
+ * WHY A STRIP ALONG ONE EDGE. It matches the assumed geometry the figures use
+ * — ASSUMED_STRIP_WIDTH_FT along one side — so the picture and the numbers
+ * cannot disagree. Which edge is unknown and the caption says so.
+ */
+function LotDiagram({
+  lotAreaSqFt,
+  lotSideFt,
+  easementAreaSqFt,
+  easementFraction,
+}: {
+  lotAreaSqFt: number;
+  lotSideFt: number;
+  easementAreaSqFt: number;
+  easementFraction: number;
+}) {
+  const BOX = 200;
+  const LEFT = 42;
+  const TOP = 30;
+
+  const bandHeight = BOX * easementFraction;
+  const bandY = TOP + BOX - bandHeight;
+  const side = Math.round(lotSideFt);
+  const depthFt = lotSideFt > 0 ? easementAreaSqFt / lotSideFt : 0;
+  const veryThin = easementFraction > 0 && easementFraction < 0.06;
+
+  return (
+    <>
+      <svg
+        viewBox="0 0 330 290"
+        width="100%"
+        style={{ maxWidth: 380, height: 'auto', display: 'block' }}
+        role="img"
+        aria-label={
+          `Diagram of the lot, ${Math.round(lotAreaSqFt).toLocaleString()} square feet, about ` +
+          `${side} by ${side} feet. The easement is drawn to scale as a strip along one edge, ` +
+          `${Math.round(easementAreaSqFt).toLocaleString()} square feet, roughly ` +
+          `${Math.round(depthFt)} feet deep, which is ${Math.round(easementFraction * 100)} ` +
+          'percent of the lot.'
+        }
+      >
+        <defs>
+          {/* A hatch, so a few pixels of band read as a marked area rather
+              than as a smudge or a border artefact. */}
+          <pattern id="easement-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+            <line x1="0" y1="0" x2="0" y2="6" stroke="var(--accent)" strokeWidth="2" opacity="0.55" />
+          </pattern>
+        </defs>
+
+        {/* The lot. */}
+        <rect
+          x={LEFT}
+          y={TOP}
+          width={BOX}
+          height={BOX}
+          fill="var(--surface)"
+          stroke="var(--rule-strong)"
+          strokeWidth="1.5"
+        />
+
+        {/* The easement, to scale. */}
+        {easementFraction > 0 && (
+          <>
+            <rect x={LEFT} y={bandY} width={BOX} height={bandHeight} fill="url(#easement-hatch)" />
+            <rect
+              x={LEFT}
+              y={bandY}
+              width={BOX}
+              height={bandHeight}
+              fill="none"
+              stroke="var(--accent)"
+              strokeWidth="1.5"
+            />
+          </>
+        )}
+
+        {/* Leader from the band to its label. */}
+        <line
+          x1={LEFT + BOX}
+          y1={bandY + bandHeight / 2}
+          x2={LEFT + BOX + 14}
+          y2={bandY + bandHeight / 2}
+          stroke="var(--accent)"
+          strokeWidth="1"
+        />
+        <text
+          x={LEFT + BOX + 18}
+          y={bandY + bandHeight / 2 - 4}
+          fontSize="11"
+          fill="var(--accent)"
+          fontWeight="600"
+        >
+          Easement
+        </text>
+        <text x={LEFT + BOX + 18} y={bandY + bandHeight / 2 + 9} fontSize="10" fill="var(--ink-soft)">
+          {Math.round(easementAreaSqFt).toLocaleString()} sq ft
+        </text>
+        <text x={LEFT + BOX + 18} y={bandY + bandHeight / 2 + 21} fontSize="10" fill="var(--ink-soft)">
+          ~{Math.round(depthFt)} ft deep
+        </text>
+
+        {/* The lot's own label. Explicit fill, which is the bug that was here. */}
+        <text x={LEFT} y={TOP - 12} fontSize="11" fill="var(--ink)" fontWeight="600">
+          Your lot — {Math.round(lotAreaSqFt).toLocaleString()} sq ft
+        </text>
+
+        {/* Dimensions, so the scale is readable rather than implied. */}
+        <text
+          x={LEFT - 10}
+          y={TOP + BOX / 2}
+          fontSize="10"
+          fill="var(--ink-faint)"
+          textAnchor="middle"
+          transform={`rotate(-90 ${LEFT - 10} ${TOP + BOX / 2})`}
+        >
+          ~{side} ft
+        </text>
+        <text
+          x={LEFT + BOX / 2}
+          y={TOP + BOX + 18}
+          fontSize="10"
+          fill="var(--ink-faint)"
+          textAnchor="middle"
+        >
+          ~{side} ft
+        </text>
+
+        <text x={LEFT} y={TOP + BOX + 40} fontSize="10" fill="var(--ink-faint)">
+          Drawn to scale: the strip is {Math.round(easementFraction * 100)}% of the lot.
+        </text>
+      </svg>
+
+      <p className="muted" style={{ marginTop: '0.5rem' }}>
+        <small>
+          {veryThin
+            ? 'The easement is a small share of this lot, so the band above is only a few pixels ' +
+              'deep. That is the correct scale, not a drawing fault. '
+            : ''}
+          The strip is drawn along one edge because that is the shape the figures assume. Which
+          edge it actually runs along, and how wide it really is, are in your recorded easement
+          document — it may run along a different side, or across the middle.
+        </small>
+      </p>
+    </>
   );
 }
