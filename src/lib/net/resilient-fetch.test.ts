@@ -350,9 +350,23 @@ describe('the Overpass budget is short because the scan is optional', () => {
     expect(HOST_OVERRIDES['overpass-api.de']!.maxAttempts).toBe(1);
   });
 
-  it('is far stricter than the county that was given more patience', () => {
+  it('is stricter than the county that was given more patience', () => {
+    /*
+     * THE RATIO WAS INCIDENTAL; THE ORDERING IS THE POINT — corrected
+     * 2026-12-07. This asserted overpass < sanDiego / 4, which held only
+     * because San Diego's budget was 29s. Cutting every budget under the 10s
+     * plan limit made San Diego 8s, and 3.5s is no longer a quarter of it —
+     * while the thing the test is about, that an optional scan waits less than
+     * a load-bearing county lookup, is as true as it was.
+     *
+     * Asserting the ordering plus an absolute ceiling keeps it meaningful
+     * without re-encoding whichever numbers happen to be current.
+     */
     const overpass = HOST_OVERRIDES['overpass-api.de']!;
     const sanDiego = HOST_OVERRIDES['gis-public.sandiegocounty.gov']!;
-    expect(overpass.totalBudgetMs!).toBeLessThan(sanDiego.totalBudgetMs! / 4);
+    expect(overpass.totalBudgetMs!).toBeLessThan(sanDiego.totalBudgetMs!);
+    expect(overpass.timeoutMs!).toBeLessThan(sanDiego.timeoutMs!);
+    // And short in absolute terms, which is the reader's side of the trade.
+    expect(overpass.totalBudgetMs!).toBeLessThanOrEqual(4_000);
   });
 });

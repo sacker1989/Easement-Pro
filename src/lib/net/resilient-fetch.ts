@@ -81,10 +81,48 @@ interface CacheEntry {
   readonly headers: [string, string][];
 }
 
+/*
+ * THE BUDGET IS SIZED TO THE PLATFORM, NOT TO THE SERVICES — 2026-12-07.
+ *
+ * /report declares `maxDuration = 30` and the numbers here used to be chosen
+ * against that. Vercel's Hobby plan does not honour it: the function is killed
+ * at 10 seconds regardless. So a 25-second budget was never a budget on the
+ * plan this actually deploys on — it was a promise the platform cancelled, and
+ * what the user got at 10s was a Vercel error page rather than this product's
+ * own graceful degradation.
+ *
+ * THAT DISTINCTION IS THE WHOLE ARGUMENT. Every upstream path here degrades
+ * politely: a county lookup that fails falls back to national benchmarks and
+ * says so, FEMA dropping out loses the flood panel and nothing else. All of
+ * that is worth having and NONE of it runs if the function is killed first.
+ * An 8-second ceiling means the app always gets to finish the page and tell
+ * the reader what is missing; a 25-second one means the slowest requests die
+ * outside the app's control with no report at all.
+ *
+ * WHY 8 AND NOT 10. The upstreams run concurrently, so the worst case is the
+ * largest budget plus render, not the sum. Two seconds of headroom under the
+ * 10s kill covers the render and the cold start that often precedes it.
+ *
+ * WHAT THIS COSTS, STATED PLAINLY: San Diego's 22-second tail is now
+ * unreachable. See HOST_OVERRIDES. It was unreachable on Hobby before this
+ * change too — the difference is that the failure is now ours and explained
+ * rather than the platform's and silent. Upgrading to Pro is what buys it
+ * back, and these numbers are the first thing to revisit if that happens.
+ */
+/**
+ * The hard ceiling the hosting plan imposes, regardless of `maxDuration`.
+ *
+ * Named so the invariant that every budget fits under it is assertable in one
+ * place, and so an upgrade to Pro is a single edit here rather than a hunt
+ * through a comment. /report declares `maxDuration = 30`; on Hobby that is
+ * ignored and this is the number that applies.
+ */
+export const PLAN_FUNCTION_LIMIT_MS = 10_000;
+
 export const DEFAULTS = {
   maxAttempts: 3,
   timeoutMs: 10_000,
-  totalBudgetMs: 25_000,
+  totalBudgetMs: 8_000,
   baseDelayMs: 300,
   maxDelayMs: 4_000,
   cacheTtlMs: 60_000,
@@ -115,14 +153,50 @@ export const DEFAULTS = {
 export const HOST_OVERRIDES: Readonly<
   Record<string, Partial<Pick<typeof DEFAULTS, 'maxAttempts' | 'timeoutMs' | 'totalBudgetMs'>>>
 > = {
+  /*
+   * SAN DIEGO, CUT BACK TO FIT THE PLATFORM — 2026-12-07. This is a reduction
+   * in capability rather than an improvement, and is recorded as one.
+   *
+   * The measurement that produced the old numbers still stands: three
+   * consecutive timings of the same parcel query on 2026-10-11 were 0.6s,
+   * 22.4s and 1.3s, and under a 10s timeout every request landing on the
+   * 22-second one returned service-error. A 28s timeout fixed that, against
+   * the 30s ceiling /report declares.
+   *
+   * VERCEL HOBBY DOES NOT GRANT THAT CEILING. It kills the function at 10s,
+   * so the 28s patience was never actually available where this runs — the
+   * request died at 10s as a platform timeout, which is strictly worse than
+   * this product's own degradation because the reader loses the entire report
+   * instead of one section.
+   *
+   * So 7.5s inside an 8s budget: as much patience as the plan permits. San
+   * Diego's slow tail will now return service-error and the report will say
+   * the county record was not retrieved — honestly, and with the rest of the
+   * page intact. UPGRADING TO PRO IS WHAT BUYS THE TAIL BACK: restore 28_000
+   * and 29_000 here and raise DEFAULTS.totalBudgetMs if that happens.
+   *
+   * STILL TWO ATTEMPTS, and dropping it to one was a mistake this file's own
+   * suite caught. The argument for one was that a retry cannot fit after a
+   * 7.5s wait — true, and irrelevant to the case a retry is FOR. A slow
+   * attempt exhausts the budget and the retry never happens, which is what the
+   * budget check already guarantees; a FAST failure, a 503 from a service
+   * having a moment, costs 200ms and leaves the budget nearly whole. Those are
+   * the blips the second attempt exists to cover, and cutting it would have
+   * made every transient 503 a permanent lookup failure.
+   *
+   * The budget is the constraint, not the attempt count. `Math.min(timeoutMs,
+   * remaining)` means a second attempt is automatically impossible when the
+   * first was slow and automatically available when it was not, so 2 costs
+   * nothing in the slow case and saves the lookup in the fast one.
+   *
+   * The San Diego finding — that retrying a SLOW service is worse than waiting
+   * for it — is unchanged, and is enforced by the budget rather than by the
+   * count.
+   */
   'gis-public.sandiegocounty.gov': {
-    // Measured tail is ~22s. 28 leaves headroom without reaching the 30s
-    // Vercel function ceiling that /report declares.
-    timeoutMs: 28_000,
-    // Two, not three: a second attempt after a 28s wait cannot fit anyway,
-    // and the point is to stop throwing away slow successes.
+    timeoutMs: 7_500,
     maxAttempts: 2,
-    totalBudgetMs: 29_000,
+    totalBudgetMs: 8_000,
   },
   /*
    * THE OPPOSITE OF SAN DIEGO, AND FOR THE OPPOSITE REASON.

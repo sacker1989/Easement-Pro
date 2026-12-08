@@ -1,80 +1,147 @@
 import { describe, expect, it } from 'vitest';
-import { HOST_OVERRIDES, resolveHostConfig } from './resilient-fetch';
+import {
+  DEFAULTS,
+  HOST_OVERRIDES,
+  PLAN_FUNCTION_LIMIT_MS,
+  resolveHostConfig,
+} from './resilient-fetch';
 
-const SD = 'https://gis-public.sandiegocounty.gov/arcgis/rest/services/LAFCO/parcels/MapServer/0/query?f=json';
-const LA = 'https://public.gis.lacounty.gov/public/rest/services/x/MapServer/0/query?f=json';
+const BASE = {
+  maxAttempts: 3,
+  timeoutMs: 10_000,
+  totalBudgetMs: 8_000,
+  baseDelayMs: 300,
+  maxDelayMs: 4_000,
+  cacheTtlMs: 60_000,
+  maxConcurrentPerHost: 4,
+};
 
-/** Records the AbortSignal deadline each attempt was given. */
-function timingSpy(delayMs: number, clock: { now: number }) {
-  let attempts = 0;
-  const impl = (async (_url: string, init?: RequestInit) => {
-    attempts += 1;
-    // Simulate a slow origin by advancing the injected clock, then check
-    // whether the caller's signal aborted before we would have answered.
-    clock.now += delayMs;
-    if (init?.signal?.aborted) throw new Error('aborted by timeout');
-    return new Response('{"features":[]}', { status: 200 });
-  }) as unknown as typeof fetch;
-  return { impl, get attempts() { return attempts; } };
-}
+describe('every budget fits inside the function the platform actually gives us', () => {
+  /*
+   * THE INVARIANT THAT REPLACED THE OLD ONE — 2026-12-07.
+   *
+   * This used to assert budgets stayed under 30_000, because /report declares
+   * `maxDuration = 30`. Vercel's Hobby plan ignores that and kills the
+   * function at 10s, so the old assertion was checking a ceiling the product
+   * never had. Anything above the real limit does not degrade — it dies
+   * outside the app's control, and the reader loses the whole report instead
+   * of one section.
+   */
+  it('keeps the default budget under the plan limit', () => {
+    expect(DEFAULTS.totalBudgetMs).toBeLessThan(PLAN_FUNCTION_LIMIT_MS);
+  });
 
-describe('per-host overrides', () => {
-  it('gives San Diego a longer per-attempt timeout than the default', () => {
+  it('keeps every host override under it too, budget and per-attempt alike', () => {
+    for (const [host, override] of Object.entries(HOST_OVERRIDES)) {
+      if (override.totalBudgetMs !== undefined) {
+        expect(override.totalBudgetMs, host).toBeLessThanOrEqual(DEFAULTS.totalBudgetMs);
+      }
+      const effective = resolveHostConfig(host, BASE, {});
+      expect(effective.totalBudgetMs, host).toBeLessThan(PLAN_FUNCTION_LIMIT_MS);
+      expect(effective.timeoutMs, host).toBeLessThan(PLAN_FUNCTION_LIMIT_MS);
+    }
+  });
+
+  it('leaves headroom for the render, not just the fetch', () => {
+    // The upstreams run concurrently, so the worst case is the largest budget
+    // plus rendering, not the sum. The gap is what pays for the render and the
+    // cold start that often precedes it.
+    expect(PLAN_FUNCTION_LIMIT_MS - DEFAULTS.totalBudgetMs).toBeGreaterThanOrEqual(1_500);
+  });
+});
+
+describe('San Diego: what the measurement bought, and what the plan took back', () => {
+  const SD = 'gis-public.sandiegocounty.gov';
+
+  it('still gets as much patience as the budget allows', () => {
     /*
-     * THE MEASUREMENT BEHIND THIS. Three consecutive timings of the same
-     * parcel query on 2026-10-11: 0.6s, 22.4s, 1.3s. The 22-second one is the
-     * service's spread, not an outage — and under the 10s default every
-     * request that landed on it returned service-error, so San Diego reports
-     * showed no parcel section and no valuation while the other three
-     * counties were fine.
+     * THE MEASUREMENT STANDS. Three consecutive timings of the same parcel
+     * query on 2026-10-11: 0.6s, 22.4s, 1.3s. The 22-second one is the
+     * service's spread, not an outage, and under a 10s timeout every request
+     * landing on it returned service-error — so San Diego reports showed no
+     * parcel section and no valuation while the other three counties were
+     * fine.
+     *
+     * What changed is the room available to act on it, not the finding.
      */
-    const sd = HOST_OVERRIDES['gis-public.sandiegocounty.gov'];
+    const sd = HOST_OVERRIDES[SD];
     expect(sd).toBeDefined();
-    expect(sd!.timeoutMs).toBeGreaterThan(22_000);
+    // Nearly the whole budget, with just enough left that the budget check
+    // reports exhaustion rather than the attempt being cut off mid-flight.
+    expect(sd!.timeoutMs!).toBeGreaterThanOrEqual(DEFAULTS.totalBudgetMs - 1_000);
+    expect(sd!.timeoutMs!).toBeLessThan(DEFAULTS.totalBudgetMs);
   });
 
-  it('gives San Diego FEWER attempts, not more', () => {
-    // Retrying a slow service is worse than waiting for it: you abandon a
-    // response that was about to arrive, pay the timeout anyway, and repeat.
-    // The fix is patience, not persistence.
-    expect(HOST_OVERRIDES['gis-public.sandiegocounty.gov']!.maxAttempts).toBe(2);
+  it('keeps the second attempt, which only a FAST failure can use', () => {
+    /*
+     * A MISTAKE THIS SUITE CAUGHT. Shrinking the budget, I also cut this to
+     * one attempt, reasoning that a retry cannot fit after a 7.5s wait. True,
+     * and irrelevant to the case a retry is for: a slow attempt exhausts the
+     * budget and the retry never happens anyway, while a fast failure — a 503
+     * from a service having a moment — costs 200ms and leaves the budget
+     * nearly whole. provider-timeout.test.ts failed immediately, because that
+     * is exactly the sequence it exercises.
+     *
+     * The budget is the constraint, not the count. Two costs nothing in the
+     * slow case and saves the lookup in the fast one.
+     */
+    expect(HOST_OVERRIDES[SD]!.maxAttempts).toBe(2);
   });
 
-  it('keeps the ceiling under the 30s Vercel function limit', () => {
-    // /report declares maxDuration = 30. A budget at or above that would
-    // trade a county timeout for a function timeout, which is worse: the
-    // whole page dies instead of one section degrading.
-    const sd = HOST_OVERRIDES['gis-public.sandiegocounty.gov']!;
-    expect(sd.totalBudgetMs!).toBeLessThan(30_000);
-    expect(sd.timeoutMs!).toBeLessThan(30_000);
+  it('records that the 22-second tail is NOT covered any more', () => {
+    /*
+     * DELIBERATE CAPABILITY LOSS, asserted so it cannot be quietly "fixed".
+     *
+     * Raising this timeout back to 28s without also raising the plan limit
+     * does not recover the slow tail — it converts an honest in-app
+     * degradation back into a platform kill, which is what the product was
+     * doing before 2026-12-07. Upgrading to Pro is the change that makes a
+     * larger number meaningful; this test fails if someone edits one without
+     * the other.
+     */
+    const sd = HOST_OVERRIDES[SD]!;
+    expect(sd.timeoutMs!).toBeLessThan(22_000);
+    expect(PLAN_FUNCTION_LIMIT_MS).toBeLessThan(22_000);
   });
 
-  it('applies the override to San Diego and not to other hosts', () => {
-    const base = { maxAttempts: 3, timeoutMs: 10_000, totalBudgetMs: 25_000, baseDelayMs: 300, maxDelayMs: 4_000, cacheTtlMs: 60_000, maxConcurrentPerHost: 4 };
-
-    const sd = resolveHostConfig('gis-public.sandiegocounty.gov', base, {});
-    expect(sd.timeoutMs).toBe(28_000);
+  it('applies to San Diego and to no other host', () => {
+    const sd = resolveHostConfig(SD, BASE, {});
+    expect(sd.timeoutMs).toBe(7_500);
     expect(sd.maxAttempts).toBe(2);
 
-    const la = resolveHostConfig('public.gis.lacounty.gov', base, {});
+    const la = resolveHostConfig('public.gis.lacounty.gov', BASE, {});
     expect(la.timeoutMs).toBe(10_000);
     expect(la.maxAttempts).toBe(3);
 
     // An unlisted host is untouched in every field.
-    expect(resolveHostConfig('example.invalid', base, {})).toEqual(base);
+    expect(resolveHostConfig('example.invalid', BASE, {})).toEqual(BASE);
   });
 
   it('lets an explicit caller option outrank the host table', () => {
     /*
      * A test that passes timeoutMs means it. Silently overriding it from a
-     * table keyed on a hostname the test never mentioned would make every
-     * San Diego test in this repo lie about what it was exercising.
+     * table keyed on a hostname the test never mentioned would make every San
+     * Diego test in this repo lie about what it was exercising.
      */
-    const base = { maxAttempts: 3, timeoutMs: 10_000, totalBudgetMs: 25_000, baseDelayMs: 300, maxDelayMs: 4_000, cacheTtlMs: 60_000, maxConcurrentPerHost: 4 };
-    const sd = resolveHostConfig('gis-public.sandiegocounty.gov', base, { timeoutMs: 5_000, maxAttempts: 1 });
+    const sd = resolveHostConfig(SD, BASE, { timeoutMs: 5_000, maxAttempts: 1 });
     expect(sd.timeoutMs).toBe(5_000);
     expect(sd.maxAttempts).toBe(1);
     // Fields the caller did not set still come from the host override.
-    expect(sd.totalBudgetMs).toBe(29_000);
+    expect(sd.totalBudgetMs).toBe(8_000);
+  });
+});
+
+describe('Overpass stays the opposite case', () => {
+  it('gets less patience, because the scan is an addition', () => {
+    /*
+     * San Diego gets patience because its answers are slow but correct and the
+     * parcel figures are load-bearing. Overpass gets the opposite: the
+     * restrictions, duties, hazard panels and county figures are all decided
+     * before it runs, so a reader who loses the scan loses a section telling
+     * them to check their deed anyway. Nobody waits for that.
+     */
+    const overpass = HOST_OVERRIDES['overpass-api.de']!;
+    expect(overpass.timeoutMs!).toBeLessThan(HOST_OVERRIDES['gis-public.sandiegocounty.gov']!.timeoutMs!);
+    expect(overpass.maxAttempts).toBe(1);
   });
 });
