@@ -161,6 +161,49 @@ export type ValuationEstimate =
       readonly methodDisclosure: string;
     };
 
+/**
+ * Whether this tier is a single defined percentage rather than a band.
+ *
+ * FOUND ON THE LIVE SITE, 2026-12-07. A water-line report rendered
+ *
+ *     $21,206 – $21,206        50 – 50 %
+ *
+ * because the Balanced tier is `lowPercent: 50, highPercent: 50` — the IRWA
+ * matrix really does define that level as an even split, not a range. The data
+ * was right and the presentation was wrong, and it was wrong on the two
+ * commonest easement types in the product: sewer and water-line both map to
+ * Balanced, so most reports showed it.
+ *
+ * WHY IT IS MORE THAN UGLY. This whole module's posture rests on not
+ * presenting a percentage-of-fee figure as a defensible number, and the
+ * mechanism the original engine chose was to always show a range and never a
+ * point estimate. "$21,206 – $21,206" is a point estimate with extra
+ * punctuation: it reads as a computed band that happens to be narrow, which is
+ * the most precise-looking thing this module can possibly emit, about the one
+ * tier where no band exists.
+ *
+ * WHAT IS NOT DONE ABOUT IT: inventing bounds. Widening 50/50 to, say, 45–55
+ * would fabricate a band the source does not contain, which is worse than an
+ * awkward figure. The honest fix is to show one percentage, say that the tier
+ * defines it as one, and put the uncertainty where it actually lives — in the
+ * easement area and the county's land value, both of which the copy around
+ * this figure already qualifies.
+ */
+export function tierHasFixedPercent(tier: ImpactTier): boolean {
+  return tier.lowPercent === tier.highPercent;
+}
+
+/**
+ * Said instead of a range, where the tier has none.
+ *
+ * It does two things in one breath: explains the absence of a range so it does
+ * not read as suspicious precision, and relocates the uncertainty truthfully.
+ */
+export const FIXED_PERCENT_TIER_NOTE =
+  'The IRWA matrix defines this impact level as an even split rather than a band, so this is one ' +
+  'percentage rather than a range. That is not extra precision about your property — the ' +
+  'uncertainty is in the easement area and in the county’s land value, not in the percentage.';
+
 /** Stated wherever an IRWA figure appears. */
 export const IRWA_METHOD_DISCLOSURE =
   'This applies the IRWA Summation Method: the value of the part acquired, taken as a percentage ' +

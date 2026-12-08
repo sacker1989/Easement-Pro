@@ -141,7 +141,69 @@ today and a smoke test that fails on correct behaviour gets ignored.
 
 ---
 
-## Item 6 — STOP. The handoff's instruction would destroy work.
+## Item 6 — CLOSED, and not by restoring anything
+
+**The engine is already in master, under a different name.** `engine-estimate.ts`
+is superseded by `build-valuation-estimate.ts` — 295 lines, headed *"The IRWA
+valuation engine, assembled for a homeowner"*, wired into `/report` and
+rendering the section **"The same question, by the IRWA method"** on the live
+site today.
+
+I restored the branch's two files, typechecked, ran their 10 tests green — and
+then compared the two implementations. Master's is better on every axis I can
+check:
+
+| | branch `engine-estimate` | master `build-valuation-estimate` |
+|---|---|---|
+| tier mapping | own `ENGINE_TIER_BY_TYPE` | `IMPACT_TIER_BY_TYPE`, `satisfies Record<EasementType,…>` |
+| refusals | 3, re-decided here | 4, **quoting screening-estimate's own text** |
+| §4.6.5 note | inline prose | cited constant `YELLOW_BOOK_4_6_5` |
+| whole-parcel types | absent | `WHOLE_PARCEL_TYPES` |
+| wired | no | yes, and rendering |
+
+Restoring it would have added a **second, divergent tier mapping** (3 refusals
+against 4) and a second implementation of one method — precisely the two-sources-
+of-truth problem master's version was written to solve. **So I deleted the
+restored files rather than committing them.**
+
+### What the investigation found instead: a live bug
+
+Rendering the section for a real parcel showed
+
+```
+$21,206 – $21,206        50 – 50 %
+```
+
+The Balanced tier is `lowPercent: 50, highPercent: 50` — the IRWA matrix really
+does define that level as an even split. The data was right; the presentation
+was wrong. And **sewer and water-line both map to Balanced**, so most reports
+showed it.
+
+It is more than ugly. This module's whole posture rests on not presenting a
+percentage-of-fee figure as defensible, and the mechanism was *always a range,
+never a point estimate*. `$21,206 – $21,206` is a point estimate with extra
+punctuation — the most precise-looking output the section can emit, about the
+one tier where no band exists.
+
+Fixed via `tierHasFixedPercent` + `FIXED_PERCENT_TIER_NOTE`. Not by inventing
+bounds: widening 50/50 to 45–55 would fabricate a band the source does not
+contain, which is worse. One percentage is shown, the note says the tier
+defines it as one, and it relocates the uncertainty truthfully — to the area and
+the county's land value, both already qualified in surrounding copy.
+
+Verified in rendered production HTML, both cases:
+
+- water-line (fixed): `$21,206`, `50%`, note present
+- utility-overhead (banded): `$38,170 – $42,412`, `90–100%`, no note
+
+> The checklist's *"Value at risk: Not available remains the outcome whenever
+> parcel data is missing"* is true and is **not** an engine problem. No parcel
+> match means no land value, and no valuation method can invent one. That is
+> item 3.
+
+---
+
+## The original item 6 analysis — why the merge instruction was dangerous
 
 **Do not merge that branch.** The handoff says:
 
@@ -175,7 +237,7 @@ deliberately removed: the commit that drops it is about parking a Cook County
 provider and never mentions the engine. `fire-severity.ts`, the branch's other
 feature, **is** in master already.
 
-**The correct action is a targeted restore, not a merge:**
+**The targeted restore I tried, before finding it was superseded:**
 
 ```powershell
 git checkout origin/muse/release-candidate -- src/lib/valuation/engine-estimate.ts src/lib/valuation/engine-estimate.test.ts

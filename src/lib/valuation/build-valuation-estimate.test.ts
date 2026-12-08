@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { EASEMENT_TYPES, type EasementType } from '@/lib/easements/easement-types';
 import {
   buildValuationEstimate,
+  FIXED_PERCENT_TIER_NOTE,
+  tierHasFixedPercent,
   IMPACT_TIER_BY_TYPE,
   IRWA_METHOD_DISCLOSURE,
   STRIP_ONLY_WARNING,
@@ -9,6 +11,7 @@ import {
   type ValuationEstimateInputs,
 } from './build-valuation-estimate';
 import { IMPACT_TIERS } from './valuation-matrix';
+import { readSource, stripJsxComments } from '@/lib/test-support/source-text';
 import { SCREENING_BAND_BY_TYPE } from './screening-estimate';
 
 type BaseInputs = Omit<ValuationEstimateInputs, 'easementType'>;
@@ -252,5 +255,82 @@ describe('the method disclosure', () => {
     const r = estimate('sewer');
     if (r.kind !== 'estimated') throw new Error('expected estimated');
     expect(r.methodDisclosure).toBe(IRWA_METHOD_DISCLOSURE);
+  });
+});
+
+describe('a tier with one percentage is not shown as a range', () => {
+  /*
+   * FOUND LIVE, 2026-12-07. safehomevalue.com rendered, for a water-line
+   * easement:
+   *
+   *     $21,206 – $21,206        50 – 50 %
+   *
+   * The Balanced tier is lowPercent: 50, highPercent: 50 — the IRWA matrix
+   * genuinely defines that level as an even split. The data was right and the
+   * presentation was wrong, on the two commonest types in the product.
+   */
+  it('classifies exactly the tiers whose bounds are equal', () => {
+    for (const [key, tier] of Object.entries(IMPACT_TIERS)) {
+      expect(tierHasFixedPercent(tier), key).toBe(tier.lowPercent === tier.highPercent);
+    }
+  });
+
+  it('finds balanced fixed and the banded tiers not', () => {
+    // Named explicitly so a change to the matrix that widens or narrows a tier
+    // shows up here rather than only in the derived test above.
+    expect(tierHasFixedPercent(IMPACT_TIERS.balanced!)).toBe(true);
+    for (const key of ['severe', 'major', 'moderate_high', 'moderate_low']) {
+      expect(tierHasFixedPercent(IMPACT_TIERS[key]!), key).toBe(false);
+    }
+  });
+
+  it('reaches the types a homeowner is most likely to have', () => {
+    // Why this mattered rather than being cosmetic: these are the two
+    // commonest easements in the product, so most reports showed it.
+    for (const type of ['sewer', 'water-line'] as const) {
+      const tier = IMPACT_TIERS[IMPACT_TIER_BY_TYPE[type]]!;
+      expect(tierHasFixedPercent(tier), type).toBe(true);
+    }
+  });
+
+  it('explains the absence of a range instead of implying precision', () => {
+    /*
+     * The failure mode of fixing this badly is a bare "$21,206", which reads
+     * as MORE precise than the collapsed range did. The note has to say why
+     * there is one number and where the uncertainty actually is.
+     */
+    expect(FIXED_PERCENT_TIER_NOTE).toMatch(/even split|one percentage/i);
+    expect(FIXED_PERCENT_TIER_NOTE).toMatch(/not extra precision/i);
+    expect(FIXED_PERCENT_TIER_NOTE).toMatch(/easement area/i);
+    expect(FIXED_PERCENT_TIER_NOTE).toMatch(/land value/i);
+  });
+
+  it('does not invent bounds the matrix does not contain', () => {
+    /*
+     * The tempting fix is widening 50/50 to something like 45–55 so the range
+     * renders. That fabricates a band the source does not have, which is
+     * worse than an awkward figure, so the matrix is left alone and only the
+     * presentation changes.
+     */
+    expect(IMPACT_TIERS.balanced!.lowPercent).toBe(50);
+    expect(IMPACT_TIERS.balanced!.highPercent).toBe(50);
+  });
+
+  it('is applied by the report rather than only available to it', () => {
+    // The bug was in the page, so the guard has to reach the page.
+    const page = stripJsxComments(
+      readSource(new URL('../../app/report/page.tsx', import.meta.url)),
+    );
+    expect(page).toContain('tierHasFixedPercent');
+    expect(page).toContain('FIXED_PERCENT_TIER_NOTE');
+
+    /*
+     * AND THE UNCONDITIONAL RANGE IS GONE. The original line interpolated both
+     * bounds with an en dash between them on every render; the assertion is
+     * that no such interpolation survives outside a branch on the predicate.
+     */
+    const irwaBlock = page.slice(page.indexOf('The same question, by the IRWA method'));
+    const figureLine = irwaBlock.slice(0, irwaBlock.indexOf('impact level'));
+    expect(figureLine).toContain('tierHasFixedPercent(irwa.tier)');
   });
 });

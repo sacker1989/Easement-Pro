@@ -44,7 +44,9 @@ import { buildRemedyPlan, COST_TIER_LABEL, type RemedyPlan } from '@/lib/advocac
 import { surfaceReadiness } from '@/lib/deployment/surfaces';
 import {
   buildValuationEstimate,
+  FIXED_PERCENT_TIER_NOTE,
   STRIP_ONLY_WARNING,
+  tierHasFixedPercent,
   type ValuationEstimate,
 } from '@/lib/valuation/build-valuation-estimate';
 import { EXPECTATIONS, NO_LIST_NO_FEE } from '@/lib/referral-network/what-to-expect';
@@ -1803,17 +1805,38 @@ export default async function ReportPage({ searchParams }: ReportPageProps) {
             <>
               <h2>The same question, by the IRWA method</h2>
               <div className="panel">
+                {/*
+                  ONE FIGURE WHERE THE TIER HAS ONE PERCENTAGE — fixed
+                  2026-12-07, after a live water-line report rendered
+                  "$21,206 – $21,206" and "50 – 50 %". The Balanced tier is
+                  genuinely 50/50 in the IRWA matrix, and sewer and water-line
+                  both map to it, so most reports showed it. A collapsed range
+                  is a point estimate with extra punctuation, which is the most
+                  precise-looking output this section can emit about the one
+                  tier where no band exists. See tierHasFixedPercent.
+                */}
                 <p style={{ fontSize: '1.35rem', margin: '0 0 0.5rem' }}>
                   <strong>
-                    ${Math.round(irwa.low.result.totalCompensation).toLocaleString()} – $
-                    {Math.round(irwa.high.result.totalCompensation).toLocaleString()}
+                    {tierHasFixedPercent(irwa.tier)
+                      ? `$${Math.round(irwa.low.result.totalCompensation).toLocaleString()}`
+                      : `$${Math.round(irwa.low.result.totalCompensation).toLocaleString()} – $${Math.round(
+                          irwa.high.result.totalCompensation,
+                        ).toLocaleString()}`}
                   </strong>
                 </p>
                 <p className="muted" style={{ marginBottom: '0.75rem' }}>
-                  {irwa.tier.lowPercent}–{irwa.tier.highPercent}% of the land value of{' '}
+                  {tierHasFixedPercent(irwa.tier)
+                    ? `${irwa.tier.lowPercent}%`
+                    : `${irwa.tier.lowPercent}–${irwa.tier.highPercent}%`}{' '}
+                  of the land value of{' '}
                   {Math.round(irwa.low.result.easementArea).toLocaleString()} sq ft, at the{' '}
                   <strong>{irwa.tier.name}</strong> impact level.
                 </p>
+                {tierHasFixedPercent(irwa.tier) && (
+                  <p className="muted" style={{ marginBottom: '0.75rem' }}>
+                    <small>{FIXED_PERCENT_TIER_NOTE}</small>
+                  </p>
+                )}
                 <p>
                   <small>
                     <strong>Why {irwa.tier.name.toLowerCase()}:</strong> {irwa.tier.description}
